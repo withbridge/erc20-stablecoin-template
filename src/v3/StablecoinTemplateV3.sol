@@ -21,6 +21,11 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
 
     using SafeERC20 for IERC20Mintable;
 
+    /// @notice Role that may move coins out of a blocked address. Granted by the admin only to the
+    /// TokenAuthority's force-transfer seize handler, which only the TokenAuthority can call after
+    /// it has checked the Seizure Wallet list.
+    bytes32 public constant FORCE_TRANSFER_ROLE = keccak256("FORCE_TRANSFER_ROLE");
+
     IERC20Mintable public immutable RESERVE_LEDGER_ADDRESS;
 
     constructor(address _reserveLedgerAddress, address _authRegistry)
@@ -48,12 +53,13 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
     function wrap(address to, uint256 amount) public {
         require(amount > 0, AmountCannotBeZero());
         require(isMintRecipient(to), AccountNotValidRecipient());
+        require(totalSupply() + amount <= getMaxSupply(), MaxSupplyExceeded());
 
         RESERVE_LEDGER_ADDRESS.safeTransferFrom(msg.sender, address(this), amount);
 
         _mint(to, amount);
 
-        emit Wrapped(amount, to, msg.sender);
+        emit Minted(amount, to, msg.sender);
     }
 
     /**
@@ -72,7 +78,7 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
         _burn(msg.sender, amount);
         RESERVE_LEDGER_ADDRESS.safeTransfer(msg.sender, amount);
 
-        emit Unwrapped(amount, msg.sender);
+        emit Burned(amount, msg.sender);
     }
 
     /**
@@ -124,6 +130,15 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
         emit Burned(amount, msg.sender);
     }
 
+    /**
+     * @notice Permanently locks direct mint/burn. Wrap, unwrap, and blocked-address burns remain
+     * available.
+     * @dev One-way and irreversible. Requires this contract to already hold reserve ledger tokens
+     * equal to total supply, i.e. the stablecoin is fully collateralized at the moment of
+     * migration; reverts with {ReserveLedgerBalanceMismatch} otherwise.
+     *
+     * Emits a {MigrationHasCompleted} event.
+     */
     function completeMigrationToWrapped() public onlyRole(DEFAULT_ADMIN_ROLE) {
         StablecoinTemplateV3StorageLib.getStorage()._migrationToWrappedCompleted = true;
         require(
@@ -136,10 +151,9 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
     /**
      * @dev Burns the entire balance of a blocked address.
      *
-     * This function temporarily unblocks the address to allow the burn operation,
-     * then re-blocks it after the burn is complete. Rather than burning the underlying reserve
-     * ledger token,
-     * this function transfers the balance of the blocked address to the caller.
+     * Temporarily bypasses this token's transfer-policy checks for all addresses during the
+     * burn and reserve-token transfer, then clears the bypass. Registry authorization is unchanged.
+     * Transfers matching reserve ledger tokens to the caller without burning those reserves.
      *
      * Requirements:
      * - `account` must be blocked
@@ -152,15 +166,52 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
         uint256 accountBalance = balanceOf(account);
         require(accountBalance > 0, NoBalanceToBurn());
 
-        // Temporarily unblock the address to allow the burn to go through. This is needed because
-        // _update prevents transfers to and from blocked addresses. _burn() treats
-        // burns as transfers to the zero address.
+        // Temporarily bypass this token's transfer-policy checks so _burn can destroy the blocked
+        // account's balance. _burn treats the operation as a transfer to the zero address.
         StablecoinTemplateV3StorageLib.setTemporaryUnblockStatus(true);
         _burn(account, accountBalance);
         RESERVE_LEDGER_ADDRESS.safeTransfer(msg.sender, accountBalance);
         StablecoinTemplateV3StorageLib.setTemporaryUnblockStatus(false);
 
         emit BurnedFromBlockedAddress(accountBalance, account, msg.sender);
+    }
+
+    /**
+     * @dev Moves `amount` from the blocked address `from` to `to`, past the freeze and pause
+     * checks that stop every other transfer.
+     *
+     * Used to seize a frozen holder's coins. The reserve ledger tokens backing them stay in this
+     * contract, so supply and backing are unchanged; a burn and re-mint would strand that backing
+     * instead. The destination list is checked by the caller, not here.
+     *
+     * Only the holder's freeze is bypassed: the temporary unblock flag would also let a blocked
+     * `to` receive, so `to` is checked explicitly first.
+     *
+     * Emits a {ForceTransferred} event.
+     *
+     * Requirements:
+     * - `from` must be blocked
+     * - `to` must not be blocked
+     * - `amount` must be greater than 0 and at most `from`'s balance
+     * - This function requires that the caller has the FORCE_TRANSFER_ROLE.
+     */
+    function forceTransfer(address from, address to, uint256 amount)
+        public
+        onlyRole(FORCE_TRANSFER_ROLE)
+    {
+        require(isBlocked(from), AddressIsNotBlocked());
+        require(!isBlocked(to), AddressBlocked());
+        require(amount > 0, AmountCannotBeZero());
+
+        // Both flags are transient and cleared straight after the move, so no other transfer in
+        // the same transaction can pass the freeze or pause checks.
+        StablecoinTemplateV3StorageLib.setTemporaryUnblockStatus(true);
+        StablecoinTemplateV3StorageLib.setTemporaryPauseBypassStatus(true);
+        _transfer(from, to, amount);
+        StablecoinTemplateV3StorageLib.setTemporaryPauseBypassStatus(false);
+        StablecoinTemplateV3StorageLib.setTemporaryUnblockStatus(false);
+
+        emit ForceTransferred(amount, from, to, msg.sender);
     }
 
     /**
@@ -186,6 +237,17 @@ contract StablecoinTemplateV3 is StablecoinTemplateV3Base, EIP3009Upgradeable {
         override(ERC20Upgradeable, StablecoinTemplateV3Base)
     {
         super._update(from, to, amount);
+    }
+
+    /**
+     * @dev See {StablecoinTemplateV3Base-_spendAllowance}. Override required because both
+     * StablecoinTemplateV3Base and EIP3009Upgradeable inherit ERC20Upgradeable.
+     */
+    function _spendAllowance(address _owner, address _spender, uint256 _amount)
+        internal
+        override(ERC20Upgradeable, StablecoinTemplateV3Base)
+    {
+        super._spendAllowance(_owner, _spender, _amount);
     }
 
 }

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # deploy-new-chain.sh — bootstraps shared infrastructure on a new chain:
-#   01. AuthRegistry
-#   02. ReserveLedger  (+ transfer and mint-recipient policies)
-#   03. TokenAuthority
+#   01.  AuthRegistry
+#   02.  ReserveLedger  (+ transfer and mint-recipient policies)
+#   03a. IdempotencyKeyRegistry  (shared by every controller on this chain)
+#   03.  TokenAuthority
+#   07.  Seize handlers  (one pair per TokenAuthority)
 #
 # Run this once per chain. After this, use deploy-new-stablecoin.sh for each
 # stablecoin you want to deploy on this chain.
@@ -66,13 +68,38 @@ out=$(run_script "02: Deploy ReserveLedger" \
 RESERVE_LEDGER=$(extract "RESERVE_LEDGER" "$out")
 TRANSFER_POLICY_ID=$(extract_uint "TRANSFER_POLICY_ID" "$out")
 
+# ── Step 03a: Deploy IdempotencyKeyRegistry ──────────────────────────────────
+#
+# Deploy once per chain and share across every controller. Keys are only
+# single-use within the storage that tracks them, so a shared registry is what
+# makes them single-use across controller deployments.
+#
+out=$(run_script "03a: Deploy IdempotencyKeyRegistry" \
+    scripts/03a_DeployIdempotencyKeyRegistry.s.sol 2>&1 | tee /dev/stderr)
+
+IDEMPOTENCY_KEY_REGISTRY=$(extract "IDEMPOTENCY_KEY_REGISTRY" "$out")
+
 # ── Step 03: Deploy TokenAuthority ───────────────────────────────────────────
 
 out=$(run_script "03: Deploy TokenAuthority" \
     scripts/03_DeployTokenAuthority.s.sol \
-    --sig "run(address)" "${RESERVE_LEDGER}" 2>&1 | tee /dev/stderr)
+    --sig "run(address,address)" \
+    "${RESERVE_LEDGER}" "${IDEMPOTENCY_KEY_REGISTRY}" 2>&1 | tee /dev/stderr)
 
 TOKEN_AUTHORITY=$(extract "TOKEN_AUTHORITY" "$out")
+
+# ── Step 07: Deploy Seize Handlers ───────────────────────────────────────────
+#
+# One pair per TokenAuthority. deploy-new-stablecoin.sh registers each new
+# StablecoinTemplateV3 with the ForceTransferSeizeHandler.
+#
+out=$(run_script "07: Deploy Seize Handlers" \
+    scripts/07_DeploySeizeHandlers.s.sol \
+    --sig "run(address)" \
+    "${TOKEN_AUTHORITY}" 2>&1 | tee /dev/stderr)
+
+FORCE_TRANSFER_SEIZE_HANDLER=$(extract "FORCE_TRANSFER_SEIZE_HANDLER" "$out")
+BURN_AND_REMINT_SEIZE_HANDLER=$(extract "BURN_AND_REMINT_SEIZE_HANDLER" "$out")
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
@@ -80,9 +107,13 @@ echo ""
 echo "===== Chain Infrastructure Deployed ====="
 echo "AUTH_REGISTRY=${AUTH_REGISTRY}"
 echo "RESERVE_LEDGER=${RESERVE_LEDGER}"
+echo "IDEMPOTENCY_KEY_REGISTRY=${IDEMPOTENCY_KEY_REGISTRY}"
 echo "TOKEN_AUTHORITY=${TOKEN_AUTHORITY}"
 echo "TRANSFER_POLICY_ID=${TRANSFER_POLICY_ID}"
+echo "FORCE_TRANSFER_SEIZE_HANDLER=${FORCE_TRANSFER_SEIZE_HANDLER}"
+echo "BURN_AND_REMINT_SEIZE_HANDLER=${BURN_AND_REMINT_SEIZE_HANDLER}"
 echo ""
 echo "Deploy a stablecoin on this chain:"
 echo "  bash scripts/deploy-new-stablecoin.sh \\"
-echo "    ${AUTH_REGISTRY} ${RESERVE_LEDGER} ${TOKEN_AUTHORITY} ${TRANSFER_POLICY_ID}"
+echo "    ${AUTH_REGISTRY} ${RESERVE_LEDGER} ${IDEMPOTENCY_KEY_REGISTRY} \\"
+echo "    ${TOKEN_AUTHORITY} ${TRANSFER_POLICY_ID} ${FORCE_TRANSFER_SEIZE_HANDLER}"

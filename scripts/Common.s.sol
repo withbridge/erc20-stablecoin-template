@@ -33,6 +33,13 @@ abstract contract Common is Script {
         address tokenAuthorityAdmin;
     }
 
+    /// @dev The two seize handlers deployed per TokenAuthority (step 07). Named so callers never
+    ///      mix them up.
+    struct SeizeHandlers {
+        address forceTransferSeizeHandler;
+        address burnAndRemintSeizeHandler;
+    }
+
     /*//////////////////////////////////////////////////////////////////////////
                                 Prerequisite Checks
     //////////////////////////////////////////////////////////////////////////*/
@@ -54,6 +61,12 @@ abstract contract Common is Script {
     function reserveLedgerAddress() internal view returns (address) {
         address addr = vm.envAddress("RESERVE_LEDGER");
         require(addr != address(0), "RESERVE_LEDGER not set");
+        return addr;
+    }
+
+    function idempotencyKeyRegistryAddress() internal view returns (address) {
+        address addr = vm.envAddress("IDEMPOTENCY_KEY_REGISTRY");
+        require(addr != address(0), "IDEMPOTENCY_KEY_REGISTRY not set");
         return addr;
     }
 

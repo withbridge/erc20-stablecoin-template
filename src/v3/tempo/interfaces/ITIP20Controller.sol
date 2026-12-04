@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { IIdempotencyKeys } from "../../../idempotency/interfaces/IIdempotencyKeys.sol";
+import { ISeize } from "../../../seize/interfaces/ISeize.sol";
+
 /// @title ITIP20Controller
 /// @notice Interface for the TIP20Controller contract which manages minting rate limits and
 /// allowances for stablecoins backed by a reserve ledger token
-/// @dev This contract enforces three types of limits: global cumulative limits, per-transaction
-/// limits, and per-minter allowances
-interface ITIP20Controller {
+/// @dev Enforces per-transaction mint limits and per-minter allowances for `mint`.
+/// Both `mint` and `mintBridgeEcosystem` are capped by ABSOLUTE_MAX.
+interface ITIP20Controller is IIdempotencyKeys, ISeize {
+
+    /*//////////////////////////////////////////////////////////////////////////
+                                    Enums
+    //////////////////////////////////////////////////////////////////////////*/
+
+    enum MintIntentVersion {
+        Optional,
+        Required
+    }
 
     /*//////////////////////////////////////////////////////////////////////////
                                     Errors
@@ -33,6 +45,19 @@ interface ITIP20Controller {
     /// @notice Thrown when attempting to perform an operation with an invalid stablecoin contract
     /// @dev This prevents operations that would result in an invalid stablecoin contract
     error InvalidStablecoinContract();
+
+    /// @notice Thrown when `mint` is called without idempotency keys while {mintIntentVersion} is
+    /// {MintIntentVersion-Required}
+    error IdempotencyKeysRequired();
+
+    /// @notice Thrown when there is a precision mismatch between stablecoin and reserve ledger
+    error PrecisionMismatch(uint256 _reserveLedgerPrecision, uint256 _stablecoinPrecision);
+
+    /// @notice Thrown when the stablecoin is paused
+    error StablecoinPaused();
+
+    /// @notice Thrown when the stablecoin is not paused
+    error StablecoinNotPaused();
 
     /*//////////////////////////////////////////////////////////////////////////
                                     Events
@@ -102,19 +127,111 @@ interface ITIP20Controller {
         address indexed sender, address indexed stablecoinContract, address indexed reserveStore
     );
 
+    /// @notice Emitted when idempotency keys are made optional or required for `mint`
+    /// @param sender The address that set the version (must have DEFAULT_ADMIN_ROLE)
+    /// @param mintIntentVersion The new mint idempotency-key policy
+    event MintIntentVersionSet(address indexed sender, MintIntentVersion mintIntentVersion);
+
+    /// @notice Emitted when a stablecoin's pause status is set
+    /// @param sender The address that set the pause status
+    /// @param stablecoinContract The address of the stablecoin contract
+    /// @param isPaused Whether the stablecoin is paused
+    event StablecoinPauseSet(
+        address indexed sender, address indexed stablecoinContract, bool isPaused
+    );
+
+    /// @notice Emitted when the Seizure Wallet TIP-403 policy is set or cleared
+    /// @param sender The address that set the policy (must have DEFAULT_ADMIN_ROLE)
+    /// @param policyId The new Seizure Wallet policy ID; 0 disables seize
+    event SeizureWalletPolicyIdSet(address indexed sender, uint64 policyId);
+
     /*//////////////////////////////////////////////////////////////////////////
                                     Functions
     //////////////////////////////////////////////////////////////////////////*/
 
     /**
+     * @notice Initializes the TIP20Controller
+     * @param _admin The address to be granted the admin role
+     * @param _registry The shared idempotency-key registry. This TIP20Controller must be granted
+     * CONTROLLER_ROLE on the registry before keys can be used.
+     */
+    function initialize(address _admin, address _registry) external;
+
+    /**
+     * @notice Query the address of the reserve ledger token
+     */
+    function RESERVE_LEDGER_TOKEN() external view returns (address);
+
+    /**
+     * @notice The hard cap applied to any single mint amount, allowance, or transaction limit
+     */
+    function ABSOLUTE_MAX() external view returns (uint256);
+
+    /// @notice Role that configures minter allowances and per-transaction mint limits
+    function MINT_RATE_LIMIT_SETTER_ROLE() external view returns (bytes32);
+
+    /// @notice Role that may burn through this controller
+    function BURNER_ROLE() external view returns (bytes32);
+
+    /// @notice Role that may unwrap through this controller
+    function UNWRAPPER_ROLE() external view returns (bytes32);
+
+    /// @notice Role for trusted bridge contracts that mint without rate limits
+    function BRIDGE_ECOSYSTEM_CONTRACT_ROLE() external view returns (bytes32);
+
+    /// @notice Role that pauses and unpauses individual stablecoins
+    function STABLECOIN_PAUSER_ROLE() external view returns (bytes32);
+
+    /**
+     * @notice The remaining allowance for a minter on a stablecoin
+     * @param stablecoinContract The address of the stablecoin contract
+     * @param minter The address of the minter
+     */
+    function minterAllowances(address stablecoinContract, address minter)
+        external
+        view
+        returns (uint256);
+
+    /**
+     * @notice The per-transaction mint limit for a stablecoin
+     * @param stablecoinContract The address of the stablecoin contract
+     */
+    function mintTxnLimits(address stablecoinContract) external view returns (uint256);
+
+    /**
+     * @notice The reserve store holding reserve ledger tokens for a stablecoin
+     * @param stablecoinContract The address of the stablecoin contract
+     */
+    function reserveStores(address stablecoinContract) external view returns (address);
+
+    /**
+     * @notice Whether `mint` requires idempotency keys
+     */
+    function mintIntentVersion() external view returns (MintIntentVersion);
+
+    /**
+     * @notice The TIP-403 policy listing the approved Seizure Wallets for every stablecoin this
+     * controller seizes; 0 when seize is disabled
+     */
+    function seizureWalletPolicyId() external view returns (uint64);
+
+    /**
+     * @notice Whether minting/burning/wrapping/unwrapping is paused for a stablecoin
+     * @param stablecoinContract The address of the stablecoin contract
+     */
+    function stablecoinIsPaused(address stablecoinContract) external view returns (bool);
+
+    /**
      * @notice Mints stablecoins to a recipient address
-     * @dev Checks transaction limit and decrements minter allowance before
-     * minting
+     * @dev Checks transaction limit and decrements minter allowance before minting.
+     *      Empty `keys` is allowed only when {mintIntentVersion} is {MintIntentVersion-Optional}.
      * @param stablecoinContract The address of the stablecoin contract to mint from
      * @param to The address to receive the minted tokens
      * @param amount The amount of tokens to mint
+     * @param keys Idempotency keys to mark used. Empty skips the registry when Optional.
      */
-    function mint(address stablecoinContract, address to, uint256 amount) external;
+    function mint(address stablecoinContract, address to, uint256 amount, bytes32[] calldata keys)
+        external;
 
     /**
      * @notice Mints stablecoins to a specified address for bridge ecosystem contracts.
@@ -128,12 +245,20 @@ interface ITIP20Controller {
 
     /**
      * @notice Burns tokens from the sender's balance for a given stablecoin contract
-     * @dev Allows the caller to burn their own tokens. Burns the stablecoin and returns
-     * reserve ledger tokens from the ReserveStore.
+     * @dev Burns the caller's tokens. For tokens other than the reserve ledger token, also
+     * burns the corresponding reserve ledger tokens withdrawn from the ReserveStore.
      * @param stablecoinContract The address of the stablecoin contract
      * @param amount The amount of tokens to burn
      */
     function burn(address stablecoinContract, uint256 amount) external;
+
+    /**
+     * @notice Burns tokens from the sender's balance, marking the given idempotency keys used.
+     * @param stablecoinContract The address of the stablecoin contract
+     * @param amount The amount of tokens to burn
+     * @param keys The idempotency keys to mark used
+     */
+    function burn(address stablecoinContract, uint256 amount, bytes32[] calldata keys) external;
 
     /**
      * @notice Unwraps a given amount of a stablecoin for the caller
@@ -172,6 +297,13 @@ interface ITIP20Controller {
         external;
 
     /**
+     * @notice Sets the paused state for a stablecoin contract
+     * @param stablecoinContract The address of the stablecoin contract
+     * @param pause True to pause the stablecoin, false to unpause
+     */
+    function setStablecoinPaused(address stablecoinContract, bool pause) external;
+
+    /**
      * @notice Sets or overrides the reserve store for a stablecoin contract
      * @dev Reserve stores are auto-deployed lazily if not set. This function allows
      *      pre-configuration or migration to a different reserve store.
@@ -179,6 +311,20 @@ interface ITIP20Controller {
      * @param reserveStore The address of the reserve store
      */
     function setReserveStore(address stablecoinContract, address reserveStore) external;
+
+    /**
+     * @notice Sets whether `mint` requires idempotency keys
+     * @param mintIntentVersion The new mint idempotency-key policy
+     */
+    function setMintIntentVersion(MintIntentVersion mintIntentVersion) external;
+
+    /**
+     * @notice Sets or clears the TIP-403 policy listing the approved Seizure Wallets
+     * @dev Pass 0 to disable seize. The list is validated on every seize, which reverts with
+     * {ISeize-InvalidSeizureWalletList} if it is unusable.
+     * @param policyId The Seizure Wallet policy ID
+     */
+    function setSeizureWalletPolicyId(uint64 policyId) external;
 
     /**
      * @notice Gets the mint allowance for a specific minter on a stablecoin contract
