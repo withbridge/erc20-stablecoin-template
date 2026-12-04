@@ -324,6 +324,22 @@ abstract contract StablecoinTemplateV3Base is
     }
 
     /**
+     * @dev Spends `_amount` of `_owner`'s allowance for `_spender`. Called by {transferFrom}.
+     *
+     * Blocks a blocked spender from moving funds between unblocked accounts; {_update} only
+     * checks `from` and `to`. Approving a blocked spender is still allowed.
+     *
+     * Requirements:
+     *
+     * - `_spender` must not be blocked. Unlike {_update}, the token-wide temporary bypass does
+     *   not apply.
+     */
+    function _spendAllowance(address _owner, address _spender, uint256 _amount) internal override {
+        require(!isBlocked(_spender), AddressBlocked());
+        super._spendAllowance(_owner, _spender, _amount);
+    }
+
+    /**
      * @dev Authorizes the upgrade of the contract.
      *
      * Requirements:

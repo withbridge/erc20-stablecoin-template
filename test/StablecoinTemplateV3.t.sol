@@ -421,6 +421,74 @@ contract StablecoinTemplateV3Test is Test, StablecoinTemplateV3ErrorsAndEvents {
         vm.stopPrank();
     }
 
+    function test_transferFrom_success_unblocked_spender() public {
+        vm.prank(minter);
+        token.wrap(user1, 100);
+
+        vm.prank(user1);
+        token.approve(user3, 60);
+
+        vm.prank(user3);
+        assertTrue(token.transferFrom(user1, user2, 50));
+
+        assertEq(token.balanceOf(user1), 50);
+        assertEq(token.balanceOf(user2), 50);
+        assertEq(token.allowance(user1, user3), 10);
+    }
+
+    function test_transferFrom_revert_blocked_spender() public {
+        vm.prank(minter);
+        token.wrap(user1, 100);
+
+        vm.prank(user1);
+        token.approve(user3, 100);
+
+        vm.prank(admin);
+        authRegistry.modifyPolicyBlacklist(transferPolicyId, user3, true);
+
+        vm.prank(user3);
+        vm.expectRevert(abi.encodeWithSelector(AddressBlocked.selector));
+        assertFalse(token.transferFrom(user1, user2, 50));
+
+        assertEq(token.balanceOf(user1), 100);
+        assertEq(token.balanceOf(user2), 0);
+        assertEq(token.allowance(user1, user3), 100);
+    }
+
+    function test_transferFrom_revert_blocked_spender_infinite_allowance() public {
+        vm.prank(minter);
+        token.wrap(user1, 100);
+
+        vm.prank(user1);
+        token.approve(user3, type(uint256).max);
+
+        vm.prank(admin);
+        authRegistry.modifyPolicyBlacklist(transferPolicyId, user3, true);
+
+        vm.prank(user3);
+        vm.expectRevert(abi.encodeWithSelector(AddressBlocked.selector));
+        assertFalse(token.transferFrom(user1, user2, 50));
+    }
+
+    function test_approve_blocked_spender_then_spend_after_unblock() public {
+        vm.prank(minter);
+        token.wrap(user1, 100);
+
+        vm.prank(admin);
+        authRegistry.modifyPolicyBlacklist(transferPolicyId, user3, true);
+
+        vm.prank(user1);
+        assertTrue(token.approve(user3, 50));
+        assertEq(token.allowance(user1, user3), 50);
+
+        vm.prank(admin);
+        authRegistry.modifyPolicyBlacklist(transferPolicyId, user3, false);
+
+        vm.prank(user3);
+        assertTrue(token.transferFrom(user1, user2, 50));
+        assertEq(token.balanceOf(user2), 50);
+    }
+
     /*//////////////////////////////////////////////////////////////////////////
                       isBlocked, getMaxSupply, decimals Tests
     //////////////////////////////////////////////////////////////////////////*/
