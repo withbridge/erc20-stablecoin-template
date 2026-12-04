@@ -315,6 +315,7 @@ abstract contract StablecoinTemplateV3Base is
      */
     function _update(address from, address to, uint256 amount)
         internal
+        virtual
         override
         whenNotPausedOrBypassed
         whenNotInBlockedList(to)
@@ -334,7 +335,11 @@ abstract contract StablecoinTemplateV3Base is
      * - `_spender` must not be blocked. Unlike {_update}, the token-wide temporary bypass does
      *   not apply.
      */
-    function _spendAllowance(address _owner, address _spender, uint256 _amount) internal override {
+    function _spendAllowance(address _owner, address _spender, uint256 _amount)
+        internal
+        virtual
+        override
+    {
         require(!isBlocked(_spender), AddressBlocked());
         super._spendAllowance(_owner, _spender, _amount);
     }
