@@ -1375,6 +1375,49 @@ contract TIP20ControllerTest is Test {
         controller.seize(address(seizableStablecoin), frozenHolder, seizureWallet, 600e6);
     }
 
+    function test_seize_compoundPolicy_holderBlockedAsSender() public {
+        _setUpSeize();
+        (uint64 senderPolicyId,) = _useCompoundTransferPolicy();
+        StdPrecompiles.TIP403_REGISTRY.modifyPolicyBlacklist(senderPolicyId, frozenHolder, true);
+
+        vm.prank(seizer);
+        controller.seize(address(seizableStablecoin), frozenHolder, seizureWallet, 600e6);
+
+        assertEq(seizableStablecoin.balanceOf(frozenHolder), 400e6, "holder");
+        assertEq(seizableStablecoin.balanceOf(seizureWallet), 600e6, "seizure wallet");
+    }
+
+    function test_seize_compoundPolicy_revertWhenHolderBlockedOnlyAsRecipient() public {
+        _setUpSeize();
+        (, uint64 recipientPolicyId) = _useCompoundTransferPolicy();
+        StdPrecompiles.TIP403_REGISTRY.modifyPolicyBlacklist(recipientPolicyId, frozenHolder, true);
+
+        // The holder fails the compound policy as a whole but can still send, so it is not frozen.
+        uint64 compoundPolicyId = seizableStablecoin.transferPolicyId();
+        assertFalse(StdPrecompiles.TIP403_REGISTRY.isAuthorized(compoundPolicyId, frozenHolder));
+        assertTrue(
+            StdPrecompiles.TIP403_REGISTRY.isAuthorizedSender(compoundPolicyId, frozenHolder)
+        );
+
+        vm.prank(seizer);
+        vm.expectRevert(abi.encodeWithSelector(ISeize.HolderNotBlocked.selector, frozenHolder));
+        controller.seize(address(seizableStablecoin), frozenHolder, seizureWallet, 600e6);
+    }
+
+    /// @dev Moves `seizableStablecoin` to a new TIP-1015 compound transfer policy whose sender and
+    /// recipient policies are separate, empty blacklists. The holder starts unfrozen.
+    function _useCompoundTransferPolicy()
+        internal
+        returns (uint64 senderPolicyId, uint64 recipientPolicyId)
+    {
+        ITIP403Registry registry = StdPrecompiles.TIP403_REGISTRY;
+        senderPolicyId = registry.createPolicy(admin, ITIP403Registry.PolicyType.BLACKLIST);
+        recipientPolicyId = registry.createPolicy(admin, ITIP403Registry.PolicyType.BLACKLIST);
+        uint64 compoundPolicyId =
+            registry.createCompoundPolicy(senderPolicyId, recipientPolicyId, recipientPolicyId);
+        seizableStablecoin.changeTransferPolicyId(compoundPolicyId);
+    }
+
     function test_seize_revertWhenAmountIsZeroOrAboveBalance() public {
         _setUpSeize();
 

@@ -578,14 +578,16 @@ contract TIP20Controller is
     }
 
     /// @dev Whether `holder` is frozen. TIP-20 has no `isBlocked`; a holder is frozen when the
-    /// coin's own TIP-403 transfer policy does not authorize it.
+    /// coin's own TIP-403 transfer policy does not authorize it as a sender. Under a TIP-1015
+    /// compound policy only the sender policy counts: a holder blocked only from receiving can
+    /// still move its coins, so it is not frozen.
     function _isHolderBlocked(address stablecoinContract, address holder)
         internal
         view
         returns (bool)
     {
         uint64 transferPolicyId = ITIP20(stablecoinContract).transferPolicyId();
-        return !StdPrecompiles.TIP403_REGISTRY.isAuthorized(transferPolicyId, holder);
+        return !StdPrecompiles.TIP403_REGISTRY.isAuthorizedSender(transferPolicyId, holder);
     }
 
     /**
