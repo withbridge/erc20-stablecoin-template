@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { Version } from "../Version.sol";
 import { StablecoinTemplateV3ErrorsAndEvents } from "./StablecoinTemplateV3ErrorsAndEvents.sol";
 
 import {
@@ -31,8 +32,8 @@ import { IAuthRegistry } from "auth-registry/src/IAuthRegistry.sol";
 /// @title StablecoinTemplateV3Base
 /// @author Bridge
 /// @notice Abstract base contract for stablecoin implementations with access control and
-/// pausability @dev Combines ERC20, permit, pausable, ownable, access control, and UUPS
-/// upgradeability
+/// pausability
+/// @dev Combines ERC20, permit, pausable, ownable, access control, and UUPS upgradeability
 abstract contract StablecoinTemplateV3Base is
     Initializable,
     ERC20Upgradeable,
@@ -41,7 +42,8 @@ abstract contract StablecoinTemplateV3Base is
     AccessControlEnumerableUpgradeable,
     ERC20PermitUpgradeable,
     UUPSUpgradeable,
-    StablecoinTemplateV3ErrorsAndEvents
+    StablecoinTemplateV3ErrorsAndEvents,
+    Version
 {
 
     bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
@@ -136,7 +138,7 @@ abstract contract StablecoinTemplateV3Base is
 
     modifier whenNotInBlockedList(address account) {
         require(
-            StablecoinTemplateV3StorageLib.getTemporaryUnblockStatus()
+            account == address(0) || StablecoinTemplateV3StorageLib.getTemporaryUnblockStatus()
                 || AUTH_REGISTRY.isAuthorized(
                     StablecoinTemplateV3StorageLib.getStorage()._transferPolicyId, account
                 ),
@@ -292,21 +294,54 @@ abstract contract StablecoinTemplateV3Base is
     }
 
     /**
+     * @dev Same as `whenNotPaused`, except while a privileged move has set the transient pause
+     * bypass. Only `StablecoinTemplateV3.forceTransfer` sets it, so every other path still reverts
+     * with {EnforcedPause} exactly as before.
+     */
+    modifier whenNotPausedOrBypassed() {
+        if (!StablecoinTemplateV3StorageLib.getTemporaryPauseBypassStatus()) {
+            _requireNotPaused();
+        }
+        _;
+    }
+
+    /**
      * @dev Updates the token balances of `from` and `to` after a transfer.
      *
      * Replaces _beforeTokenTransfer and _afterTokenTransfer, so add the relevant modifiers here.
      *
-     * - `from` and `to` must not be blocked.
+     * - `from` and `to` must not be blocked unless the token-wide temporary bypass is active.
      * - The contract must not be paused.
      */
     function _update(address from, address to, uint256 amount)
         internal
+        virtual
         override
-        whenNotPaused
+        whenNotPausedOrBypassed
         whenNotInBlockedList(to)
         whenNotInBlockedList(from)
     {
         super._update(from, to, amount);
+    }
+
+    /**
+     * @dev Spends `_amount` of `_owner`'s allowance for `_spender`. Called by {transferFrom}.
+     *
+     * Blocks a blocked spender from moving funds between unblocked accounts; {_update} only
+     * checks `from` and `to`. Approving a blocked spender is still allowed.
+     *
+     * Requirements:
+     *
+     * - `_spender` must not be blocked. Unlike {_update}, the token-wide temporary bypass does
+     *   not apply.
+     */
+    function _spendAllowance(address _owner, address _spender, uint256 _amount)
+        internal
+        virtual
+        override
+    {
+        require(!isBlocked(_spender), AddressBlocked());
+        super._spendAllowance(_owner, _spender, _amount);
     }
 
     /**

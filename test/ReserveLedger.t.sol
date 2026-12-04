@@ -424,6 +424,27 @@ contract ReserveLedgerTest is Test, StablecoinTemplateV3ErrorsAndEvents {
         vm.stopPrank();
     }
 
+    function test_transferFrom_revert_blocked_spender() public {
+        vm.prank(admin);
+        reserveLedger.setMaxSupply(100);
+
+        vm.prank(minter);
+        reserveLedger.mint(user1, 100);
+
+        vm.prank(user1);
+        reserveLedger.approve(user3, 100);
+
+        vm.prank(admin);
+        authRegistry.modifyPolicyBlacklist(transferPolicyId, user3, true);
+
+        vm.prank(user3);
+        vm.expectRevert(abi.encodeWithSelector(AddressBlocked.selector));
+        assertFalse(reserveLedger.transferFrom(user1, user2, 50));
+
+        assertEq(reserveLedger.balanceOf(user1), 100);
+        assertEq(reserveLedger.allowance(user1, user3), 100);
+    }
+
     /*//////////////////////////////////////////////////////////////////////////
                             Max Supply Tests
     //////////////////////////////////////////////////////////////////////////*/
