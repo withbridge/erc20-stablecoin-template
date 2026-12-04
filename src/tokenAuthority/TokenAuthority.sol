@@ -561,6 +561,7 @@ contract TokenAuthority is
 
     function _burn(address stablecoinContract, uint256 amount) internal {
         _requireStablecoinNotPaused(stablecoinContract);
+        require(amount > 0, AmountCannotBeZero());
         address tokenHandler = tokenHandlers[stablecoinContract];
         require(tokenHandler != address(0), TokenHandlerNotSet());
         IERC20Mintable(stablecoinContract).safeTransferFrom(msg.sender, address(this), amount);

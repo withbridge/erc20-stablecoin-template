@@ -511,6 +511,29 @@ contract TIP20ControllerTest is Test {
         assertTrue(idempotencyKeyRegistry.isFree(key), "a rejected burn must not retire the key");
     }
 
+    function test_burn_zero_amount_reverts() public {
+        bytes32 burnerRole = controller.BURNER_ROLE();
+        vm.prank(admin);
+        controller.grantRole(burnerRole, minter);
+
+        vm.prank(minter);
+        vm.expectRevert(ITIP20Controller.AmountCannotBeZero.selector);
+        controller.burn(address(stablecoin), 0);
+    }
+
+    function test_burn_withKeys_zero_amount_reverts() public {
+        bytes32 key = keccak256("burn-zero");
+        bytes32 burnerRole = controller.BURNER_ROLE();
+        vm.prank(admin);
+        controller.grantRole(burnerRole, minter);
+
+        vm.prank(minter);
+        vm.expectRevert(ITIP20Controller.AmountCannotBeZero.selector);
+        controller.burn(address(stablecoin), 0, _keys(key));
+
+        assertTrue(idempotencyKeyRegistry.isFree(key), "a rejected burn must not retire the key");
+    }
+
     function test_burn_withKeys_consumesKeys() public {
         bytes32 key = keccak256("burn-key");
         uint256 mintAmount = 100e6;

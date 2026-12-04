@@ -524,6 +524,7 @@ contract TIP20Controller is
     }
 
     function _burn(address stablecoinContract, uint256 amount) internal {
+        require(amount > 0, AmountCannotBeZero());
         IERC20(stablecoinContract).safeTransferFrom(msg.sender, address(this), amount);
         _checkPrecision(stablecoinContract);
         _requireStablecoinNotPaused(stablecoinContract);

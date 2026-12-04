@@ -956,6 +956,22 @@ contract TokenAuthorityTest is Test {
         tokenAuthority.burn(randomToken, 100e6);
     }
 
+    function test_burn_revertWhenAmountIsZero() public {
+        vm.prank(tokenAuthorityAdmin);
+        vm.expectRevert(ITokenAuthority.AmountCannotBeZero.selector);
+        tokenAuthority.burn(address(reserveLedgerToken), 0);
+    }
+
+    function test_burn_withKeys_revertWhenAmountIsZero() public {
+        bytes32 key = keccak256("burn-zero");
+
+        vm.prank(tokenAuthorityAdmin);
+        vm.expectRevert(ITokenAuthority.AmountCannotBeZero.selector);
+        tokenAuthority.burn(address(reserveLedgerToken), 0, _keys(key));
+
+        assertTrue(idempotencyKeyRegistry.isFree(key), "a rejected burn must not retire the key");
+    }
+
     ////////////////////////////////////////////////////////////////////////////////////////////
     // Test unwrap error cases
     ////////////////////////////////////////////////////////////////////////////////////////////
