@@ -489,6 +489,58 @@ contract StablecoinTemplateV3Test is Test, StablecoinTemplateV3ErrorsAndEvents {
         assertEq(token.balanceOf(user2), 50);
     }
 
+    function test_wrap_success_zero_address_not_on_transfer_policy() public {
+        _setWhitelistTransferPolicy();
+
+        vm.prank(minter);
+        token.wrap(user1, 100);
+
+        assertEq(token.balanceOf(user1), 100);
+    }
+
+    function test_unwrap_success_zero_address_not_on_transfer_policy() public {
+        vm.prank(minter);
+        token.wrap(minter, 100);
+        _setWhitelistTransferPolicy();
+
+        vm.prank(minter);
+        token.unwrap(100);
+
+        assertEq(token.balanceOf(minter), 0);
+        assertEq(reserveLedger.balanceOf(minter), 100);
+    }
+
+    function test_wrap_revert_recipient_not_on_transfer_policy() public {
+        _setWhitelistTransferPolicy();
+
+        // admin is a valid mint recipient but is not on the transfer whitelist.
+        vm.prank(minter);
+        vm.expectRevert(abi.encodeWithSelector(AddressBlocked.selector));
+        token.wrap(admin, 100);
+    }
+
+    function test_unwrap_revert_holder_not_on_transfer_policy() public {
+        vm.prank(minter);
+        token.wrap(minter, 100);
+        uint64 whitelistPolicyId = _setWhitelistTransferPolicy();
+        authRegistry.modifyPolicyWhitelist(whitelistPolicyId, minter, false);
+
+        vm.prank(minter);
+        vm.expectRevert(abi.encodeWithSelector(AddressBlocked.selector));
+        token.unwrap(100);
+    }
+
+    /// @dev Moves `token` to a new WHITELIST transfer policy that allows only `user1` and `minter`,
+    /// so address(0) is not authorized.
+    function _setWhitelistTransferPolicy() internal returns (uint64 whitelistPolicyId) {
+        whitelistPolicyId = authRegistry.createPolicy(admin, IAuthRegistry.PolicyType.WHITELIST);
+        authRegistry.modifyPolicyWhitelist(whitelistPolicyId, user1, true);
+        authRegistry.modifyPolicyWhitelist(whitelistPolicyId, minter, true);
+        token.setTransferPolicyId(whitelistPolicyId);
+
+        assertFalse(authRegistry.isAuthorized(whitelistPolicyId, address(0)));
+    }
+
     /*//////////////////////////////////////////////////////////////////////////
                       isBlocked, getMaxSupply, decimals Tests
     //////////////////////////////////////////////////////////////////////////*/

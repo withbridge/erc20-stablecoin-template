@@ -138,7 +138,7 @@ abstract contract StablecoinTemplateV3Base is
 
     modifier whenNotInBlockedList(address account) {
         require(
-            StablecoinTemplateV3StorageLib.getTemporaryUnblockStatus()
+            account == address(0) || StablecoinTemplateV3StorageLib.getTemporaryUnblockStatus()
                 || AUTH_REGISTRY.isAuthorized(
                     StablecoinTemplateV3StorageLib.getStorage()._transferPolicyId, account
                 ),
