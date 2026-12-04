@@ -36,6 +36,8 @@ contract Verify is Common {
     bytes32 constant MINT_RATE_LIMIT_SETTER_ROLE = keccak256("MINT_RATE_LIMIT_SETTER_ROLE");
     bytes32 constant TOKEN_AUTHORITY_HANDLER_SETTER_ROLE =
         keccak256("TOKEN_AUTHORITY_HANDLER_SETTER_ROLE");
+    bytes32 constant REGISTER_STABLECOIN_ROLE = keccak256("REGISTER_STABLECOIN_ROLE");
+    bytes32 constant UNREGISTER_STABLECOIN_ROLE = keccak256("UNREGISTER_STABLECOIN_ROLE");
     bytes32 constant CONTROLLER_ROLE = keccak256("CONTROLLER_ROLE");
     bytes32 constant DEFAULT_ADMIN_ROLE = 0x00;
 
@@ -174,6 +176,13 @@ contract Verify is Common {
             ta.hasRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, taAdmin),
             "TA: admin has TOKEN_AUTHORITY_HANDLER_SETTER_ROLE"
         );
+        _check(
+            ta.hasRole(REGISTER_STABLECOIN_ROLE, taAdmin), "TA: admin has REGISTER_STABLECOIN_ROLE"
+        );
+        _check(
+            ta.hasRole(UNREGISTER_STABLECOIN_ROLE, taAdmin),
+            "TA: admin has UNREGISTER_STABLECOIN_ROLE"
+        );
 
         // Handler registration
         _check(
@@ -284,6 +293,14 @@ contract Verify is Common {
                 !TokenAuthority(tokenAuthority)
                     .hasRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, deployer),
                 "TA: deployer renounced TOKEN_AUTHORITY_HANDLER_SETTER_ROLE"
+            );
+            _check(
+                !TokenAuthority(tokenAuthority).hasRole(REGISTER_STABLECOIN_ROLE, deployer),
+                "TA: deployer renounced REGISTER_STABLECOIN_ROLE"
+            );
+            _check(
+                !TokenAuthority(tokenAuthority).hasRole(UNREGISTER_STABLECOIN_ROLE, deployer),
+                "TA: deployer does not hold UNREGISTER_STABLECOIN_ROLE"
             );
             _check(
                 !IdempotencyKeyRegistry(idempotencyKeyRegistry)

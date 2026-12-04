@@ -63,6 +63,8 @@ contract DeployAll is SeizeHandlersDeployer {
     bytes32 constant MINT_RATE_LIMIT_SETTER_ROLE = keccak256("MINT_RATE_LIMIT_SETTER_ROLE");
     bytes32 constant TOKEN_AUTHORITY_HANDLER_SETTER_ROLE =
         keccak256("TOKEN_AUTHORITY_HANDLER_SETTER_ROLE");
+    bytes32 constant REGISTER_STABLECOIN_ROLE = keccak256("REGISTER_STABLECOIN_ROLE");
+    bytes32 constant UNREGISTER_STABLECOIN_ROLE = keccak256("UNREGISTER_STABLECOIN_ROLE");
     bytes32 constant DEFAULT_ADMIN_ROLE = 0x00;
 
     function run(
@@ -286,7 +288,7 @@ contract DeployAll is SeizeHandlersDeployer {
         // role is granted now, while the deployer is still the stablecoin's admin.
         IAccessControl(scProxy).grantRole(FORCE_TRANSFER_ROLE, forceTransferSeizeHandler);
 
-        IAccessControl(taProxy).grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, deployer);
+        IAccessControl(taProxy).grantRole(REGISTER_STABLECOIN_ROLE, deployer);
         TokenAuthority(taProxy)
             .registerStablecoin(scProxy, handler, forceTransferSeizeHandler, handover.txnMintLimit);
         console.log("Registered stablecoin with token and seize handlers on TA");
@@ -356,6 +358,8 @@ contract DeployAll is SeizeHandlersDeployer {
         IAccessControl(taProxy).grantRole(MINT_RATE_LIMIT_SETTER_ROLE, handover.tokenAuthorityAdmin);
         IAccessControl(taProxy)
             .grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, handover.tokenAuthorityAdmin);
+        IAccessControl(taProxy).grantRole(REGISTER_STABLECOIN_ROLE, handover.tokenAuthorityAdmin);
+        IAccessControl(taProxy).grantRole(UNREGISTER_STABLECOIN_ROLE, handover.tokenAuthorityAdmin);
         console.log("TA: granted admin roles to", handover.tokenAuthorityAdmin);
 
         // The registry admin controls which controllers may share the key namespace
@@ -363,7 +367,7 @@ contract DeployAll is SeizeHandlersDeployer {
         console.log("IdempotencyKeyRegistry: granted admin to", handover.tokenAuthorityAdmin);
 
         if (handover.tokenAuthorityAdmin != deployer) {
-            IAccessControl(taProxy).renounceRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, deployer);
+            IAccessControl(taProxy).renounceRole(REGISTER_STABLECOIN_ROLE, deployer);
             IAccessControl(taProxy).renounceRole(MINT_RATE_LIMIT_SETTER_ROLE, deployer);
             IAccessControl(taProxy).renounceRole(DEFAULT_ADMIN_ROLE, deployer);
             IAccessControl(registryProxy).renounceRole(DEFAULT_ADMIN_ROLE, deployer);

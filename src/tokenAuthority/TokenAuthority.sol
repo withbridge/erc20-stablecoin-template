@@ -66,6 +66,8 @@ contract TokenAuthority is
         keccak256("TOKEN_AUTHORITY_HANDLER_SETTER_ROLE");
     bytes32 public constant STABLECOIN_PAUSER_ROLE = keccak256("STABLECOIN_PAUSER_ROLE");
     bytes32 public constant SEIZER_ROLE = keccak256("SEIZER_ROLE");
+    bytes32 public constant REGISTER_STABLECOIN_ROLE = keccak256("REGISTER_STABLECOIN_ROLE");
+    bytes32 public constant UNREGISTER_STABLECOIN_ROLE = keccak256("UNREGISTER_STABLECOIN_ROLE");
 
     /*//////////////////////////////////////////////////////////////////////////
                                 State Variables
@@ -364,7 +366,7 @@ contract TokenAuthority is
 
     /**
      * @notice Registers a stablecoin contract with the TokenAuthority
-     * @dev Only callable by TOKEN_AUTHORITY_HANDLER_SETTER_ROLE
+     * @dev Only callable by REGISTER_STABLECOIN_ROLE
      * @dev Sets the seize handler in the same call, so a newly registered stablecoin needs no
      * separate seize setup.
      * @param stablecoinContract The address of the stablecoin contract
@@ -378,7 +380,7 @@ contract TokenAuthority is
         address tokenHandler,
         address seizeHandler,
         uint256 mintTxnLimit
-    ) public onlyRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE) {
+    ) public onlyRole(REGISTER_STABLECOIN_ROLE) {
         uint256 reserveLedgerPrecision = IERC20Metadata(RESERVE_LEDGER_TOKEN).decimals();
         uint256 stablecoinPrecision = IERC20Metadata(stablecoinContract).decimals();
         require(
@@ -402,7 +404,7 @@ contract TokenAuthority is
 
     /**
      * @notice Unregisters a stablecoin contract from the TokenAuthority
-     * @dev Only callable by TOKEN_AUTHORITY_HANDLER_SETTER_ROLE
+     * @dev Only callable by UNREGISTER_STABLECOIN_ROLE
      * @dev It it on the onus of the admin to ensure that all minter allowances are zeroed out
      * @dev Also clears the seize handler, so an unregistered stablecoin cannot be seized through
      * this TokenAuthority and a later {registerStablecoin} starts from a clean slate.
@@ -410,10 +412,11 @@ contract TokenAuthority is
      */
     function unregisterStablecoin(address stablecoinContract)
         public
-        onlyRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE)
+        onlyRole(UNREGISTER_STABLECOIN_ROLE)
     {
         require(stablecoinContract != address(0), ZeroAddress());
         require(tokenHandlers[stablecoinContract] != address(0), StablecoinNotRegistered());
+        _requireStablecoinPaused(stablecoinContract);
         delete tokenHandlers[stablecoinContract];
         delete mintTxnLimits[stablecoinContract];
         delete seizeHandlers[stablecoinContract];

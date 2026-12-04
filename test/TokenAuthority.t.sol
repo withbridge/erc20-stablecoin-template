@@ -62,6 +62,8 @@ contract TokenAuthorityTest is Test {
     bytes32 public constant STABLECOIN_PAUSER_ROLE = keccak256("STABLECOIN_PAUSER_ROLE");
     bytes32 public constant SEIZER_ROLE = keccak256("SEIZER_ROLE");
     bytes32 public constant FORCE_TRANSFER_ROLE = keccak256("FORCE_TRANSFER_ROLE");
+    bytes32 public constant REGISTER_STABLECOIN_ROLE = keccak256("REGISTER_STABLECOIN_ROLE");
+    bytes32 public constant UNREGISTER_STABLECOIN_ROLE = keccak256("UNREGISTER_STABLECOIN_ROLE");
 
     TokenAuthority tokenAuthority;
     IdempotencyKeyRegistry idempotencyKeyRegistry;
@@ -271,6 +273,8 @@ contract TokenAuthorityTest is Test {
         tokenAuthority.grantRole(UNWRAPPER_ROLE, tokenAuthorityAdmin);
         tokenAuthority.grantRole(BRIDGE_ECOSYSTEM_CONTRACT_ROLE, tokenAuthorityAdmin);
         tokenAuthority.grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, tokenAuthorityAdmin);
+        tokenAuthority.grantRole(REGISTER_STABLECOIN_ROLE, tokenAuthorityAdmin);
+        tokenAuthority.grantRole(UNREGISTER_STABLECOIN_ROLE, tokenAuthorityAdmin);
         tokenAuthority.grantRole(STABLECOIN_PAUSER_ROLE, tokenAuthorityAdmin);
         tokenAuthority.setMinterAllowance(address(wrappedStablecoin), minter, 1000e6);
         tokenAuthority.setTxnMintLimit(address(wrappedStablecoin), 1_000_000e6);
@@ -1283,10 +1287,10 @@ contract TokenAuthorityTest is Test {
 
     function test_registerStablecoin() public {
         address newStablecoin = makeAddr("newStablecoin");
-        address handlerSetter = makeAddr("handlerSetter");
+        address registerer = makeAddr("registerer");
 
         vm.prank(tokenAuthorityAdmin);
-        tokenAuthority.grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, handlerSetter);
+        tokenAuthority.grantRole(REGISTER_STABLECOIN_ROLE, registerer);
 
         vm.mockCall(
             address(reserveLedgerToken),
@@ -1300,10 +1304,10 @@ contract TokenAuthorityTest is Test {
             abi.encode(uint256(6))
         );
 
-        vm.prank(handlerSetter);
+        vm.prank(registerer);
         vm.expectEmit(true, true, false, true, address(tokenAuthority));
         emit ITokenAuthority.StablecoinRegistered(
-            handlerSetter, newStablecoin, address(reserveLedgerWrappedHandler), 1_000_000e6
+            registerer, newStablecoin, address(reserveLedgerWrappedHandler), 1_000_000e6
         );
         tokenAuthority.registerStablecoin(
             newStablecoin, address(reserveLedgerWrappedHandler), address(0), 1_000_000e6
@@ -1313,7 +1317,7 @@ contract TokenAuthorityTest is Test {
         assertEq(tokenAuthority.getSeizeHandler(newStablecoin), address(0));
     }
 
-    function test_registerStablecoin_revertWhenNotTokenAuthorityHandlerSetterRole() public {
+    function test_registerStablecoin_revertWhenNotRegisterStablecoinRole() public {
         address adminOnly = makeAddr("adminOnly");
 
         vm.prank(tokenAuthorityAdmin);
@@ -1324,12 +1328,40 @@ contract TokenAuthorityTest is Test {
             abi.encodeWithSelector(
                 IAccessControl.AccessControlUnauthorizedAccount.selector,
                 adminOnly,
-                TOKEN_AUTHORITY_HANDLER_SETTER_ROLE
+                REGISTER_STABLECOIN_ROLE
             )
         );
         tokenAuthority.registerStablecoin(
             makeAddr("newStablecoin"), address(reserveLedgerWrappedHandler), address(0), 1_000_000e6
         );
+    }
+
+    function test_registerStablecoin_revertWhenHandlerSetterOrUnregisterRoleOnly() public {
+        address handlerSetter = makeAddr("handlerSetter");
+        address unregisterer = makeAddr("unregisterer");
+
+        vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, handlerSetter);
+        tokenAuthority.grantRole(UNREGISTER_STABLECOIN_ROLE, unregisterer);
+        vm.stopPrank();
+
+        address[2] memory callers = [handlerSetter, unregisterer];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    IAccessControl.AccessControlUnauthorizedAccount.selector,
+                    callers[i],
+                    REGISTER_STABLECOIN_ROLE
+                )
+            );
+            tokenAuthority.registerStablecoin(
+                makeAddr("newStablecoin"),
+                address(reserveLedgerWrappedHandler),
+                address(0),
+                1_000_000e6
+            );
+        }
     }
 
     function test_registerStablecoin_revertWhenPrecisionMismatch() public {
@@ -1369,6 +1401,7 @@ contract TokenAuthorityTest is Test {
 
     function test_registerStablecoin_revertWhenTokenHandlerIsZero() public {
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
 
         vm.expectRevert(ITokenAuthority.ZeroAddress.selector);
@@ -1382,6 +1415,7 @@ contract TokenAuthorityTest is Test {
         uint256 exceedsMax = tokenAuthority.ABSOLUTE_MAX() + 1;
 
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
 
         vm.expectRevert(ITokenAuthority.AmountExceedsAbsoluteMax.selector);
@@ -1395,6 +1429,7 @@ contract TokenAuthorityTest is Test {
         address invalidHandler = makeAddr("invalidHandler");
 
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
 
         vm.expectRevert(ITokenAuthority.InvalidTokenHandler.selector);
@@ -1409,14 +1444,16 @@ contract TokenAuthorityTest is Test {
     ////////////////////////////////////////////////////////////////////////////////////////////
 
     function test_unregisterStablecoin() public {
-        address handlerSetter = makeAddr("handlerSetter");
+        address unregisterer = makeAddr("unregisterer");
 
-        vm.prank(tokenAuthorityAdmin);
-        tokenAuthority.grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, handlerSetter);
+        vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.grantRole(UNREGISTER_STABLECOIN_ROLE, unregisterer);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
+        vm.stopPrank();
 
-        vm.prank(handlerSetter);
+        vm.prank(unregisterer);
         vm.expectEmit(true, true, false, false, address(tokenAuthority));
-        emit ITokenAuthority.StablecoinUnregistered(handlerSetter, address(wrappedStablecoin));
+        emit ITokenAuthority.StablecoinUnregistered(unregisterer, address(wrappedStablecoin));
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
 
         assertEq(tokenAuthority.getTokenHandler(address(wrappedStablecoin)), address(0));
@@ -1428,26 +1465,84 @@ contract TokenAuthorityTest is Test {
         );
         assertEq(tokenAuthority.getStablecoinTxnMintLimit(address(backedStablecoin)), 1_000_000e6);
 
-        vm.prank(tokenAuthorityAdmin);
+        // Unpausing does not bring the registration back.
+        vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), false);
         vm.expectRevert(ITokenAuthority.TokenHandlerNotSet.selector);
         tokenAuthority.mintBridgeEcosystem(address(wrappedStablecoin), bob, 100e6);
+        vm.stopPrank();
     }
 
-    function test_unregisterStablecoin_revertWhenNotTokenAuthorityHandlerSetterRole() public {
+    function test_unregisterStablecoin_revertWhenNotUnregisterStablecoinRole() public {
         address adminOnly = makeAddr("adminOnly");
 
-        vm.prank(tokenAuthorityAdmin);
+        vm.startPrank(tokenAuthorityAdmin);
         tokenAuthority.grantRole(DEFAULT_ADMIN_ROLE, adminOnly);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
+        vm.stopPrank();
 
         vm.prank(adminOnly);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IAccessControl.AccessControlUnauthorizedAccount.selector,
                 adminOnly,
-                TOKEN_AUTHORITY_HANDLER_SETTER_ROLE
+                UNREGISTER_STABLECOIN_ROLE
             )
         );
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
+    }
+
+    function test_unregisterStablecoin_revertWhenHandlerSetterOrRegisterRoleOnly() public {
+        address handlerSetter = makeAddr("handlerSetter");
+        address registerer = makeAddr("registerer");
+
+        vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, handlerSetter);
+        tokenAuthority.grantRole(REGISTER_STABLECOIN_ROLE, registerer);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
+        vm.stopPrank();
+
+        address[2] memory callers = [handlerSetter, registerer];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    IAccessControl.AccessControlUnauthorizedAccount.selector,
+                    callers[i],
+                    UNREGISTER_STABLECOIN_ROLE
+                )
+            );
+            tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
+        }
+    }
+
+    function test_unregisterStablecoin_revertWhenStablecoinNotPaused() public {
+        vm.prank(tokenAuthorityAdmin);
+        vm.expectRevert(ITokenAuthority.StablecoinNotPaused.selector);
+        tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
+
+        assertEq(
+            tokenAuthority.getTokenHandler(address(wrappedStablecoin)),
+            address(reserveLedgerWrappedHandler)
+        );
+    }
+
+    function test_unregisterStablecoin_reregisteredStablecoinStaysPaused() public {
+        vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
+        tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
+        tokenAuthority.registerStablecoin(
+            address(wrappedStablecoin),
+            address(reserveLedgerWrappedHandler),
+            address(0),
+            1_000_000e6
+        );
+
+        // Unregistering leaves the pause in place, so the stablecoin must be unpaused to mint.
+        assertTrue(tokenAuthority.stablecoinIsPaused(address(wrappedStablecoin)));
+        vm.expectRevert(ITokenAuthority.StablecoinPaused.selector);
+        tokenAuthority.mintBridgeEcosystem(address(wrappedStablecoin), bob, 100e6);
+        vm.stopPrank();
     }
 
     function test_unregisterStablecoin_revertWhenStablecoinIsZero() public {
@@ -2364,6 +2459,7 @@ contract TokenAuthorityTest is Test {
     function test_registerStablecoin_setsSeizeHandler() public {
         _setUpSeize();
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
 
         vm.recordLogs();
@@ -2387,6 +2483,7 @@ contract TokenAuthorityTest is Test {
         address[2] memory invalidSeizeHandlers = _invalidSeizeHandlers();
 
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
         for (uint256 i = 0; i < invalidSeizeHandlers.length; i++) {
             vm.expectRevert(ITokenAuthority.InvalidSeizeHandler.selector);
@@ -2402,6 +2499,8 @@ contract TokenAuthorityTest is Test {
 
     function test_unregisterStablecoin_clearsSeizeHandler() public {
         _setUpSeize();
+        vm.prank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(v2Stablecoin), true);
 
         vm.recordLogs();
         vm.prank(tokenAuthorityAdmin);
@@ -2419,6 +2518,7 @@ contract TokenAuthorityTest is Test {
     function test_unregisterStablecoin_reregisteringStartsWithoutSeizeHandler() public {
         _setUpSeize();
         vm.startPrank(tokenAuthorityAdmin);
+        tokenAuthority.setStablecoinPaused(address(wrappedStablecoin), true);
         tokenAuthority.unregisterStablecoin(address(wrappedStablecoin));
         tokenAuthority.registerStablecoin(
             address(wrappedStablecoin),

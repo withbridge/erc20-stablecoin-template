@@ -41,6 +41,8 @@ contract ConfigureAndHandover is Common {
     bytes32 constant MINT_RATE_LIMIT_SETTER_ROLE = keccak256("MINT_RATE_LIMIT_SETTER_ROLE");
     bytes32 constant TOKEN_AUTHORITY_HANDLER_SETTER_ROLE =
         keccak256("TOKEN_AUTHORITY_HANDLER_SETTER_ROLE");
+    bytes32 constant REGISTER_STABLECOIN_ROLE = keccak256("REGISTER_STABLECOIN_ROLE");
+    bytes32 constant UNREGISTER_STABLECOIN_ROLE = keccak256("UNREGISTER_STABLECOIN_ROLE");
     bytes32 constant DEFAULT_ADMIN_ROLE = 0x00;
 
     function run(
@@ -91,7 +93,7 @@ contract ConfigureAndHandover is Common {
         // role is granted now, while the deployer is still the stablecoin's admin.
         IAccessControl(stablecoin).grantRole(FORCE_TRANSFER_ROLE, forceTransferSeizeHandler);
 
-        IAccessControl(tokenAuthority).grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, msg.sender);
+        IAccessControl(tokenAuthority).grantRole(REGISTER_STABLECOIN_ROLE, msg.sender);
         TokenAuthority(tokenAuthority)
             .registerStablecoin(stablecoin, handler, forceTransferSeizeHandler, config.txnMintLimit);
         console.log("Registered stablecoin with token and seize handlers on TA");
@@ -158,6 +160,10 @@ contract ConfigureAndHandover is Common {
             .grantRole(MINT_RATE_LIMIT_SETTER_ROLE, config.tokenAuthorityAdmin);
         IAccessControl(tokenAuthority)
             .grantRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, config.tokenAuthorityAdmin);
+        IAccessControl(tokenAuthority)
+            .grantRole(REGISTER_STABLECOIN_ROLE, config.tokenAuthorityAdmin);
+        IAccessControl(tokenAuthority)
+            .grantRole(UNREGISTER_STABLECOIN_ROLE, config.tokenAuthorityAdmin);
         console.log("TA: admin handed over to", config.tokenAuthorityAdmin);
 
         // The registry admin controls which controllers may share the key namespace
@@ -166,8 +172,7 @@ contract ConfigureAndHandover is Common {
         console.log("IdempotencyKeyRegistry: admin handed over to", config.tokenAuthorityAdmin);
 
         if (config.tokenAuthorityAdmin != msg.sender) {
-            IAccessControl(tokenAuthority)
-                .renounceRole(TOKEN_AUTHORITY_HANDLER_SETTER_ROLE, msg.sender);
+            IAccessControl(tokenAuthority).renounceRole(REGISTER_STABLECOIN_ROLE, msg.sender);
             IAccessControl(tokenAuthority).renounceRole(MINT_RATE_LIMIT_SETTER_ROLE, msg.sender);
             IAccessControl(tokenAuthority).renounceRole(DEFAULT_ADMIN_ROLE, msg.sender);
             IAccessControl(idempotencyKeyRegistry).renounceRole(DEFAULT_ADMIN_ROLE, msg.sender);
